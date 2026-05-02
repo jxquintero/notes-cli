@@ -6,28 +6,13 @@
 """Quick notes CLI: capture markdown notes in an in-terminal REPL."""
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
 NOTES_DIR = Path(__file__).resolve().parent / "data"
-
-
-def editor_cmd() -> list[str]:
-    ed = os.environ.get("EDITOR") or os.environ.get("VISUAL")
-    if ed:
-        return ed.split()
-    for candidate in ("vim", "vi", "nano"):
-        if subprocess.run(["which", candidate], capture_output=True).returncode == 0:
-            return [candidate]
-    sys.exit("no editor found — set $EDITOR")
-
-
-def open_in_editor(path: Path) -> None:
-    subprocess.run([*editor_cmd(), str(path)])
+ARCHIVE_DIR = NOTES_DIR / "archive"
 
 
 def slugify(text: str, max_words: int = 5) -> str:
@@ -49,26 +34,13 @@ def unique_path(base: Path) -> Path:
         n += 1
 
 
-def save_note(body: str, title_override: str | None = None) -> Path:
+def save_note(body: str) -> Path:
     NOTES_DIR.mkdir(parents=True, exist_ok=True)
-    if title_override:
-        title_src = title_override
-    else:
-        title_src = next((ln for ln in body.splitlines() if ln.strip()), "note")
+    title_src = next((ln for ln in body.splitlines() if ln.strip()), "note")
     name = f"{slugify(title_src)}-{date.today().isoformat()}.md"
     target = unique_path(NOTES_DIR / name)
     target.write_text(body.rstrip() + "\n")
     return target
-
-
-HELP_TEXT = (
-    "  Enter           → newline\n"
-    "  Esc then Enter  → save and exit\n"
-    "  .save [title]   → save now (optional title)\n"
-    "  .cancel         → discard and exit\n"
-    "  .help           → show this help\n"
-    "  Ctrl-C / Ctrl-D → cancel"
-)
 
 
 def cmd_new() -> None:
@@ -76,41 +48,29 @@ def cmd_new() -> None:
     from prompt_toolkit.formatted_text import HTML
 
     session: PromptSession = PromptSession(multiline=True)
-    print("new note — Esc then Enter to save, .help for commands")
+    print("first line → title  ·  Esc+Enter to save  ·  Ctrl-C to cancel")
     try:
         text = session.prompt(HTML("<ansigreen>note&gt;</ansigreen> "))
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
         print("cancelled")
         return
+    except KeyboardInterrupt:
+        print()
+        try:
+            answer = input("discard note? [y/N] ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if answer.strip().lower() == "y":
+            print("cancelled")
+            return
+        return cmd_new()
 
-    stripped = text.strip()
-    if not stripped:
+    if not text.strip():
         print("note discarded (empty)")
         return
 
-    title_override: str | None = None
-    body = text
-    first_line = stripped.splitlines()[0].strip()
-    if first_line.startswith("."):
-        cmd, _, arg = first_line.partition(" ")
-        if cmd == ".cancel":
-            print("cancelled")
-            return
-        if cmd == ".help":
-            print(HELP_TEXT)
-            return cmd_new()
-        if cmd == ".save":
-            title_override = arg.strip() or None
-            body = "\n".join(text.splitlines()[1:])
-            if not body.strip():
-                print("note discarded (empty body after .save)")
-                return
-        else:
-            print(f"unknown command: {cmd}")
-            print(HELP_TEXT)
-            return
-
-    target = save_note(body, title_override)
+    target = save_note(text)
     print(f"saved {target}")
 
 
@@ -161,20 +121,125 @@ def resolve_note(target: str) -> Path | None:
     return None
 
 
-def cmd_open(target: str) -> None:
+def copy_to_clipboard(text: str) -> bool:
+    import platform
+    import subprocess
+    system = platform.system()
+    if system == "Darwin":
+        cmd = ["pbcopy"]
+    elif system == "Linux":
+        for candidate in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+            if subprocess.run(["which", candidate[0]], capture_output=True).returncode == 0:
+                cmd = candidate
+                break
+        else:
+            return False
+    elif system == "Windows":
+        cmd = ["clip"]
+    else:
+        return False
+    subprocess.run(cmd, input=text.encode())
+    return True
+
+
+def cmd_show(target: str) -> None:
     note = resolve_note(target)
     if not note:
         sys.exit(f"no note matching '{target}'")
-    open_in_editor(note)
+    print(note.read_text(), end="")
+
+
+def cmd_copy(target: str) -> None:
+    note = resolve_note(target)
+    if not note:
+        sys.exit(f"no note matching '{target}'")
+    if not copy_to_clipboard(note.read_text()):
+        sys.exit("clipboard not available on this system")
+    print(f"copied {note.name}")
+
+
+def cmd_search(query: str) -> None:
+    notes = list_notes()
+    if not notes:
+        print("no notes yet")
+        return
+    found = False
+    for note in notes:
+        lines = note.read_text().splitlines()
+        matches = [ln for ln in lines if query.lower() in ln.lower()]
+        if matches or query.lower() in note.name.lower():
+            found = True
+            print(note.name)
+            for ln in matches:
+                print(f"  {ln.strip()}")
+    if not found:
+        print(f"no notes matching '{query}'")
+
+
+def cmd_remove(target: str) -> None:
+    note = resolve_note(target)
+    if not note:
+        sys.exit(f"no note matching '{target}'")
+    try:
+        answer = input(f"archive {note.name}? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print("\ncancelled")
+        return
+    if answer.strip().lower() != "y":
+        print("cancelled")
+        return
+    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    dest = unique_path(ARCHIVE_DIR / note.name)
+    note.rename(dest)
+    print(f"archived: {note.name}")
+
+
+def cmd_open(target: str) -> None:
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.formatted_text import HTML
+
+    note = resolve_note(target)
+    if not note:
+        sys.exit(f"no note matching '{target}'")
+
+    session: PromptSession = PromptSession(multiline=True)
+    print(f"editing {note.name}  ·  Esc+Enter to save  ·  Ctrl-C to cancel")
+    try:
+        text = session.prompt(HTML("<ansiyellow>edit&gt;</ansiyellow> "), default=note.read_text().rstrip())
+    except EOFError:
+        print("cancelled")
+        return
+    except KeyboardInterrupt:
+        print()
+        try:
+            answer = input("discard changes? [y/N] ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if answer.strip().lower() == "y":
+            print("cancelled")
+            return
+        return cmd_open(target)
+
+    if not text.strip():
+        print("edit discarded (empty)")
+        return
+
+    note.write_text(text.rstrip() + "\n")
+    print(f"updated {note.name}")
 
 
 def usage() -> None:
     print(
-        "notes                — create a new note in a terminal REPL\n"
-        "notes list           — list saved notes\n"
-        "notes open <n|name>  — open/edit a note by index or name fragment\n"
-        f"\nnotes are stored in {NOTES_DIR}\n\n"
-        "REPL controls:\n" + HELP_TEXT
+        "notes                 — create a new note in a terminal REPL\n"
+        "notes list            — list saved notes\n"
+        "notes show <n|name>   — print note to stdout\n"
+        "notes open <n|name>   — edit a note in the REPL\n"
+        "notes copy <n|name>   — copy note to clipboard\n"
+        "notes search <query>  — search note content\n"
+        "notes remove <n|name> — archive a note\n"
+        f"\nnotes are stored in {NOTES_DIR}\n"
+        "\nREPL: first line → title  ·  Esc+Enter to save  ·  Ctrl-C to cancel"
     )
 
 
@@ -184,12 +249,28 @@ def main() -> None:
         cmd_new()
         return
     cmd, *rest = args
-    if cmd in ("list", "ls"):
+    if cmd in ("list", "ls", "l"):
         cmd_list()
-    elif cmd in ("open", "edit"):
+    elif cmd in ("show", "s"):
+        if not rest:
+            sys.exit("usage: notes show <index|name>")
+        cmd_show(rest[0])
+    elif cmd in ("open", "edit", "o"):
         if not rest:
             sys.exit("usage: notes open <index|name>")
         cmd_open(rest[0])
+    elif cmd in ("copy", "cp", "c"):
+        if not rest:
+            sys.exit("usage: notes copy <index|name>")
+        cmd_copy(rest[0])
+    elif cmd in ("search",):
+        if not rest:
+            sys.exit("usage: notes search <query>")
+        cmd_search(rest[0])
+    elif cmd in ("remove", "rm", "r"):
+        if not rest:
+            sys.exit("usage: notes remove <index|name>")
+        cmd_remove(rest[0])
     elif cmd in ("-h", "--help", "help"):
         usage()
     else:

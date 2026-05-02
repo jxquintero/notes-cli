@@ -5,8 +5,19 @@ _notes() {
   subcommands=(
     'list:list saved notes'
     'ls:list saved notes'
-    'open:open a note by index or name fragment'
-    'edit:open a note by index or name fragment'
+    'l:list saved notes'
+    'show:print note to stdout'
+    's:print note to stdout'
+    'open:edit a note in the REPL'
+    'edit:edit a note in the REPL'
+    'o:edit a note in the REPL'
+    'copy:copy note to clipboard'
+    'cp:copy note to clipboard'
+    'c:copy note to clipboard'
+    'search:search note content'
+    'remove:archive a note'
+    'rm:archive a note'
+    'r:archive a note'
     'help:show usage'
   )
 
@@ -16,7 +27,7 @@ _notes() {
   fi
 
   case "$words[2]" in
-    open|edit)
+    show|s|open|edit|o|copy|cp|c|remove|rm|r)
       _notes_files
       ;;
   esac

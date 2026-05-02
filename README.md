@@ -4,66 +4,79 @@ A fast terminal REPL for capturing markdown notes. No dependencies to install ma
 
 ## Install
 
-### Prerequisites
-
-- Python 3.10+
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) — `curl -LsSf https://astral.sh/uv/install.sh | sh`
-- `~/.local/bin` on your `PATH` — add to your shell rc if needed:
-  ```bash
-  export PATH="$HOME/.local/bin:$PATH"
-  ```
-
-### Setup
+**Prerequisites:** Python 3.10+, [uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
-git clone <your-repo-url> ~/.notes
+git clone https://github.com/jxquintero/notes-cli ~/.notes
 cd ~/.notes
 ./install.sh
 ```
 
-That's it. The install script symlinks the CLI and zsh completion into place.
+The installer detects your shell (zsh, bash, or fish), adds `~/.local/bin` to your `PATH`, and wires up tab completion — no manual config needed. Then reload your shell:
+
+```bash
+source ~/.zshrc      # zsh
+source ~/.bashrc     # bash
+source ~/.config/fish/config.fish  # fish
+```
+
+Verify: `notes --help`
 
 ### With Claude Code
 
-Open a terminal in `~/.notes` and tell Claude:
+Open a terminal in `~/.notes` and say:
 
 > Follow the CLAUDE.md to install this tool.
 
-## Usage
+## Commands
 
-```bash
-# Write a new note (multiline editor, Esc+Enter to save)
-notes
+| Command | Short | Description |
+|---------|-------|-------------|
+| `notes` | | New note in REPL |
+| `notes list` | `l`, `ls` | List notes (newest first) |
+| `notes show <n>` | `s` | Print note to stdout |
+| `notes open <n>` | `o`, `edit` | Edit note in REPL |
+| `notes copy <n>` | `c`, `cp` | Copy note to clipboard |
+| `notes search <q>` | | Search filenames and content |
+| `notes remove <n>` | `r`, `rm` | Archive note (prompts for confirm) |
+| `notes help` | | Show usage |
 
-# List all notes
-notes list
+`<n>` accepts a list index (from `notes list`), a filename, or any fragment of a name.
 
-# Open a note by number or name fragment
-notes open 1
-notes open gitlab
-```
+## REPL controls
 
-### REPL controls
+Applies to both new notes and editing existing ones.
 
-| Key              | Action              |
-|------------------|---------------------|
-| Enter            | newline             |
-| Esc then Enter   | save and exit       |
-| `.save [title]`  | save with title     |
-| `.cancel`        | discard and exit    |
-| `.help`          | show help           |
-| Ctrl-C / Ctrl-D  | cancel              |
+| Key | Action |
+|-----|--------|
+| Enter | Newline |
+| Esc then Enter | Save and exit |
+| Ctrl-C | Prompts "discard? [y/N]" — y cancels, n returns to editing |
+| Ctrl-D | Cancel immediately |
+
+The first line of a new note becomes its filename title.
 
 ## How it works
 
-- Notes are saved as markdown files in `data/` (gitignored, local per machine)
-- Filenames: `<slugified-title>-YYYY-MM-DD.md`
-- The script uses `uv run --script` so `prompt_toolkit` is auto-installed on first run
-- Zsh tab-completion works for subcommands and note names
+- Notes live in `~/.notes/data/` as plain markdown files (gitignored)
+- Archived notes move to `~/.notes/data/archive/` — nothing is permanently deleted
+- Filenames are auto-slugged from the first line: `<slug>-YYYY-MM-DD.md`
+- `prompt_toolkit` is the only dependency, auto-installed by `uv` on first run
+- Tab completion works on all subcommands and note names
+
+## Shell support
+
+| Shell | Completion | PATH setup |
+|-------|-----------|------------|
+| zsh | `~/.zsh/completions/_notes` | `~/.zshrc` |
+| bash | `~/.local/share/bash-completion/completions/notes` | `~/.bashrc` / `~/.bash_profile` |
+| fish | `~/.config/fish/completions/notes.fish` | `~/.config/fish/config.fish` |
 
 ## Uninstall
 
 ```bash
 rm ~/.local/bin/notes
-rm ~/.zsh/completions/_notes
+rm ~/.zsh/completions/_notes          # zsh
+rm ~/.local/share/bash-completion/completions/notes  # bash
+rm ~/.config/fish/completions/notes.fish             # fish
 ```
