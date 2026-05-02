@@ -1,0 +1,200 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["prompt_toolkit>=3.0"]
+# ///
+"""Quick notes CLI: capture markdown notes in an in-terminal REPL."""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+NOTES_DIR = Path(__file__).resolve().parent / "data"
+
+
+def editor_cmd() -> list[str]:
+    ed = os.environ.get("EDITOR") or os.environ.get("VISUAL")
+    if ed:
+        return ed.split()
+    for candidate in ("vim", "vi", "nano"):
+        if subprocess.run(["which", candidate], capture_output=True).returncode == 0:
+            return [candidate]
+    sys.exit("no editor found — set $EDITOR")
+
+
+def open_in_editor(path: Path) -> None:
+    subprocess.run([*editor_cmd(), str(path)])
+
+
+def slugify(text: str, max_words: int = 5) -> str:
+    words = re.findall(r"[A-Za-z0-9]+", text.lower())
+    if not words:
+        return "note"
+    return "-".join(words[:max_words])
+
+
+def unique_path(base: Path) -> Path:
+    if not base.exists():
+        return base
+    stem, suffix = base.stem, base.suffix
+    n = 2
+    while True:
+        candidate = base.with_name(f"{stem}-{n}{suffix}")
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+def save_note(body: str, title_override: str | None = None) -> Path:
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    if title_override:
+        title_src = title_override
+    else:
+        title_src = next((ln for ln in body.splitlines() if ln.strip()), "note")
+    name = f"{slugify(title_src)}-{date.today().isoformat()}.md"
+    target = unique_path(NOTES_DIR / name)
+    target.write_text(body.rstrip() + "\n")
+    return target
+
+
+HELP_TEXT = (
+    "  Enter           → newline\n"
+    "  Esc then Enter  → save and exit\n"
+    "  .save [title]   → save now (optional title)\n"
+    "  .cancel         → discard and exit\n"
+    "  .help           → show this help\n"
+    "  Ctrl-C / Ctrl-D → cancel"
+)
+
+
+def cmd_new() -> None:
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.formatted_text import HTML
+
+    session: PromptSession = PromptSession(multiline=True)
+    print("new note — Esc then Enter to save, .help for commands")
+    try:
+        text = session.prompt(HTML("<ansigreen>note&gt;</ansigreen> "))
+    except (EOFError, KeyboardInterrupt):
+        print("cancelled")
+        return
+
+    stripped = text.strip()
+    if not stripped:
+        print("note discarded (empty)")
+        return
+
+    title_override: str | None = None
+    body = text
+    first_line = stripped.splitlines()[0].strip()
+    if first_line.startswith("."):
+        cmd, _, arg = first_line.partition(" ")
+        if cmd == ".cancel":
+            print("cancelled")
+            return
+        if cmd == ".help":
+            print(HELP_TEXT)
+            return cmd_new()
+        if cmd == ".save":
+            title_override = arg.strip() or None
+            body = "\n".join(text.splitlines()[1:])
+            if not body.strip():
+                print("note discarded (empty body after .save)")
+                return
+        else:
+            print(f"unknown command: {cmd}")
+            print(HELP_TEXT)
+            return
+
+    target = save_note(body, title_override)
+    print(f"saved {target}")
+
+
+def list_notes() -> list[Path]:
+    if not NOTES_DIR.exists():
+        return []
+    return sorted(NOTES_DIR.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def cmd_list() -> None:
+    notes = list_notes()
+    if not notes:
+        print("no notes yet")
+        return
+    width = len(str(len(notes)))
+    for i, p in enumerate(notes, 1):
+        first = ""
+        with p.open() as f:
+            for ln in f:
+                if ln.strip():
+                    first = ln.strip()
+                    break
+        print(f"{i:>{width}}. {p.name}  —  {first[:60]}")
+
+
+def resolve_note(target: str) -> Path | None:
+    notes = list_notes()
+    if target.isdigit():
+        idx = int(target) - 1
+        if 0 <= idx < len(notes):
+            return notes[idx]
+        return None
+    direct = NOTES_DIR / target
+    if direct.exists():
+        return direct
+    if not target.endswith(".md"):
+        direct_md = NOTES_DIR / f"{target}.md"
+        if direct_md.exists():
+            return direct_md
+    matches = [p for p in notes if target.lower() in p.name.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        print(f"ambiguous — {len(matches)} matches:")
+        for p in matches:
+            print(f"  {p.name}")
+        sys.exit(1)
+    return None
+
+
+def cmd_open(target: str) -> None:
+    note = resolve_note(target)
+    if not note:
+        sys.exit(f"no note matching '{target}'")
+    open_in_editor(note)
+
+
+def usage() -> None:
+    print(
+        "notes                — create a new note in a terminal REPL\n"
+        "notes list           — list saved notes\n"
+        "notes open <n|name>  — open/edit a note by index or name fragment\n"
+        f"\nnotes are stored in {NOTES_DIR}\n\n"
+        "REPL controls:\n" + HELP_TEXT
+    )
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args:
+        cmd_new()
+        return
+    cmd, *rest = args
+    if cmd in ("list", "ls"):
+        cmd_list()
+    elif cmd in ("open", "edit"):
+        if not rest:
+            sys.exit("usage: notes open <index|name>")
+        cmd_open(rest[0])
+    elif cmd in ("-h", "--help", "help"):
+        usage()
+    else:
+        sys.exit(f"unknown command: {cmd}\n\n" + "run `notes --help`")
+
+
+if __name__ == "__main__":
+    main()

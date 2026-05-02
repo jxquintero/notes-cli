@@ -1,0 +1,38 @@
+#compdef notes
+
+_notes() {
+  local -a subcommands
+  subcommands=(
+    'list:list saved notes'
+    'ls:list saved notes'
+    'open:open a note by index or name fragment'
+    'edit:open a note by index or name fragment'
+    'help:show usage'
+  )
+
+  if (( CURRENT == 2 )); then
+    _describe -t commands 'notes command' subcommands
+    return
+  fi
+
+  case "$words[2]" in
+    open|edit)
+      _notes_files
+      ;;
+  esac
+}
+
+_notes_files() {
+  local notes_dir="${HOME}/.notes/data"
+  [[ -d "$notes_dir" ]] || return
+
+  local -a files
+  local f
+  for f in "$notes_dir"/*.md(N); do
+    files+=("${f:t:r}")
+  done
+
+  (( ${#files} )) && _describe -t notes 'note' files
+}
+
+_notes "$@"
